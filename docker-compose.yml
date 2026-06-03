@@ -1,0 +1,9 @@
+services:
+  restaurant-web-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: restaurant-web-app
+    ports:
+      - 3000:3000 # map host port with container port
+    restart: "unless-stopped"
