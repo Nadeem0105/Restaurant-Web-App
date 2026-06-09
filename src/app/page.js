@@ -2,158 +2,10 @@
 
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
+import axios from 'axios';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
-const CookbookAPI = {
-    /**
-     * GET /api/cookbook - Retrieve all bookmarked gourmet recipes from dynamic server API
-     */
-    async get() {
-        try {
-            const response = await fetch("/api/cookbook");
-            const data = await response.json();
-            return {
-                status: response.status,
-                ok: response.ok,
-                data: data
-            };
-        } catch (e) {
-            console.error("GET API Error:", e);
-            return { status: 500, ok: false, message: e.message };
-        }
-    },
-
-    /**
-     * POST /api/cookbook - Create/save a recipe in the server cookbook database
-     */
-    async post(meal) {
-        try {
-            const response = await fetch("/api/cookbook", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(meal)
-            });
-            const data = await response.json();
-            return {
-                status: response.status,
-                ok: response.ok,
-                data: data
-            };
-        } catch (e) {
-            console.error("POST API Error:", e);
-            return { status: 500, ok: false, message: e.message };
-        }
-    },
-
-    /**
-     * PUT /api/cookbook/:id - Update chef notes & star rating inside the server database
-     */
-    async put(mealId, updates) {
-        try {
-            const response = await fetch(`/api/cookbook/${mealId}`, {
-                method: "PUT",
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(updates)
-            });
-            const data = await response.json();
-            return {
-                status: response.status,
-                ok: response.ok,
-                data: data
-            };
-        } catch (e) {
-            console.error("PUT API Error:", e);
-            return { status: 500, ok: false, message: e.message };
-        }
-    },
-
-    /**
-     * DELETE /api/cookbook/:id - Remove a recipe from the server database
-     */
-    async delete(mealId) {
-        try {
-            const response = await fetch(`/api/cookbook/${mealId}`, {
-                method: "DELETE"
-            });
-            const data = await response.json();
-            return {
-                status: response.status,
-                ok: response.ok,
-                data: data
-            };
-        } catch (e) {
-            console.error("DELETE API Error:", e);
-            return { status: 500, ok: false, message: e.message };
-        }
-    }
-};
-
-const ReservationAPI = {
-    /**
-     * GET /api/reservation - Retrieve all table reservations from server database
-     */
-    async get() {
-        try {
-            const response = await fetch("/api/reservation");
-            const data = await response.json();
-            return {
-                status: response.status,
-                ok: response.ok,
-                data: data
-            };
-        } catch (e) {
-            console.error("GET Reservation API Error:", e);
-            return { status: 500, ok: false, message: e.message };
-        }
-    },
-
-    /**
-     * POST /api/reservation - Secure/create a new table reservation in the server database
-     */
-    async post(reservationData) {
-        try {
-            const response = await fetch("/api/reservation", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(reservationData)
-            });
-            const data = await response.json();
-            return {
-                status: response.status,
-                ok: response.ok,
-                data: data
-            };
-        } catch (e) {
-            console.error("POST Reservation API Error:", e);
-            return { status: 500, ok: false, message: e.message };
-        }
-    },
-
-    /**
-     * DELETE /api/reservation - Cancel/delete an active reservation in the server database
-     */
-    async delete(id) {
-        try {
-            const response = await fetch(`/api/reservation?id=${id}`, {
-                method: "DELETE"
-            });
-            const data = await response.json();
-            return {
-                status: response.status,
-                ok: response.ok,
-                data: data
-            };
-        } catch (e) {
-            console.error("DELETE Reservation API Error:", e);
-            return { status: 500, ok: false, message: e.message };
-        }
-    }
-};
+// Global API wrappers removed; moved inside Home component to leverage TanStack Query hooks.
 
 // Full details cache will be instantiated via React useRef inside the component.
 
@@ -198,6 +50,8 @@ const getTablesForRoom = (roomName) => {
 };
 
 export default function Home() {
+    const queryClient = useQueryClient();
+
     // ----------------------------------------------------------------------
     // Reactive States
     // ----------------------------------------------------------------------
@@ -208,6 +62,228 @@ export default function Home() {
     const [searchQuery, setSearchQuery] = useState('');
     const [favoriteMode, setFavoriteMode] = useState(false);
     const [loading, setLoading] = useState(false);
+
+    // ----------------------------------------------------------------------
+    // TanStack Queries & Mutations
+    // ----------------------------------------------------------------------
+    // 1. Categories Query
+    const { data: categoriesData } = useQuery({
+        queryKey: ['categories'],
+        queryFn: async () => {
+            const response = await axios.get("https://www.themealdb.com/api/json/v1/1/categories.php");
+            return response.data?.categories || [];
+        }
+    });
+
+    useEffect(() => {
+        if (categoriesData) {
+            setCategories(categoriesData);
+        }
+    }, [categoriesData]);
+
+    // 2. Favorites (Cookbook) Query
+    const { data: favoritesData, refetch: refetchFavoritesQuery } = useQuery({
+        queryKey: ['favorites'],
+        queryFn: async () => {
+            const response = await axios.get("/api/cookbook");
+            return response.data;
+        }
+    });
+
+    useEffect(() => {
+        if (favoritesData) {
+            setFavorites(favoritesData);
+            if (favoriteMode) {
+                setMeals(favoritesData);
+            }
+        }
+    }, [favoritesData, favoriteMode]);
+
+    // 3. Reservations Query
+    const { data: reservationsData, refetch: refetchReservationsQuery } = useQuery({
+        queryKey: ['reservations'],
+        queryFn: async () => {
+            const response = await axios.get("/api/reservation");
+            return response.data;
+        }
+    });
+
+    useEffect(() => {
+        if (reservationsData) {
+            setReservations(reservationsData);
+        }
+    }, [reservationsData]);
+
+    // Mutations
+    const postFavoriteMutation = useMutation({
+        mutationFn: async (meal) => {
+            const response = await axios.post("/api/cookbook", meal);
+            return response.data;
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['favorites'] });
+        }
+    });
+
+    const putFavoriteMutation = useMutation({
+        mutationFn: async ({ mealId, updates }) => {
+            const response = await axios.put(`/api/cookbook/${mealId}`, updates);
+            return response.data;
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['favorites'] });
+        }
+    });
+
+    const deleteFavoriteMutation = useMutation({
+        mutationFn: async (mealId) => {
+            const response = await axios.delete(`/api/cookbook/${mealId}`);
+            return response.data;
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['favorites'] });
+        }
+    });
+
+    const postReservationMutation = useMutation({
+        mutationFn: async (reservationData) => {
+            const response = await axios.post("/api/reservation", reservationData);
+            return response.data;
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['reservations'] });
+        }
+    });
+
+    const deleteReservationMutation = useMutation({
+        mutationFn: async (id) => {
+            const response = await axios.delete(`/api/reservation?id=${id}`);
+            return response.data;
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['reservations'] });
+        }
+    });
+
+    // ----------------------------------------------------------------------
+    // API client wrappers implementing TanStack Query operations
+    // ----------------------------------------------------------------------
+    const CookbookAPI = {
+        async get() {
+            try {
+                const response = await refetchFavoritesQuery();
+                return {
+                    status: 200,
+                    ok: true,
+                    data: response.data
+                };
+            } catch (e) {
+                console.error("GET API Error:", e);
+                return { status: 500, ok: false, message: e.message };
+            }
+        },
+        async post(meal) {
+            try {
+                const data = await postFavoriteMutation.mutateAsync(meal);
+                return {
+                    status: 201,
+                    ok: true,
+                    data: data
+                };
+            } catch (e) {
+                console.error("POST API Error:", e);
+                return { 
+                    status: e.response?.status || 500, 
+                    ok: false, 
+                    message: e.response?.data?.message || e.message 
+                };
+            }
+        },
+        async put(mealId, updates) {
+            try {
+                const data = await putFavoriteMutation.mutateAsync({ mealId, updates });
+                return {
+                    status: 200,
+                    ok: true,
+                    data: data
+                };
+            } catch (e) {
+                console.error("PUT API Error:", e);
+                return { 
+                    status: e.response?.status || 500, 
+                    ok: false, 
+                    message: e.response?.data?.message || e.message 
+                };
+            }
+        },
+        async delete(mealId) {
+            try {
+                const data = await deleteFavoriteMutation.mutateAsync(mealId);
+                return {
+                    status: 200,
+                    ok: true,
+                    data: data
+                };
+            } catch (e) {
+                console.error("DELETE API Error:", e);
+                return { 
+                    status: e.response?.status || 500, 
+                    ok: false, 
+                    message: e.response?.data?.message || e.message 
+                };
+            }
+        }
+    };
+
+    const ReservationAPI = {
+        async get() {
+            try {
+                const response = await refetchReservationsQuery();
+                return {
+                    status: 200,
+                    ok: true,
+                    data: response.data
+                };
+            } catch (e) {
+                console.error("GET Reservation API Error:", e);
+                return { status: 500, ok: false, message: e.message };
+            }
+        },
+        async post(reservationData) {
+            try {
+                const data = await postReservationMutation.mutateAsync(reservationData);
+                return {
+                    status: 201,
+                    ok: true,
+                    data: data
+                };
+            } catch (e) {
+                console.error("POST Reservation API Error:", e);
+                return { 
+                    status: e.response?.status || 500, 
+                    ok: false, 
+                    message: e.response?.data?.message || e.message 
+                };
+            }
+        },
+        async delete(id) {
+            try {
+                const data = await deleteReservationMutation.mutateAsync(id);
+                return {
+                    status: 200,
+                    ok: true,
+                    data: data
+                };
+            } catch (e) {
+                console.error("DELETE Reservation API Error:", e);
+                return { 
+                    status: e.response?.status || 500, 
+                    ok: false, 
+                    message: e.response?.data?.message || e.message 
+                };
+            }
+        }
+    };
     
     // Modal states
     const [modalOpen, setModalOpen] = useState(false);
@@ -279,24 +355,19 @@ export default function Home() {
     };
 
     const fetchCategoriesFromAPI = async () => {
-        try {
-            const response = await fetch("https://www.themealdb.com/api/json/v1/1/categories.php");
-            const data = await response.json();
-            if (data && data.categories) {
-                setCategories(data.categories);
-            }
-        } catch (error) {
-            console.error("Could not fetch categories:", error);
-        }
+        // Handled reactively by TanStack useQuery['categories']
     };
 
     const fetchRecipes = async (url) => {
         try {
-            const response = await fetch(url);
-            if (!response.ok) {
-                throw new Error(`HTTP fetch error: ${response.status}`);
-            }
-            return await response.json();
+            return await queryClient.fetchQuery({
+                queryKey: ['recipes', url],
+                queryFn: async () => {
+                    const response = await axios.get(url);
+                    return response.data;
+                },
+                staleTime: 5 * 60 * 1000,
+            });
         } catch (error) {
             console.error("Could not load recipes:", error);
             return null;

@@ -19,6 +19,8 @@ export const metadata = {
   keywords: "recipes, cooking, gourmet, meal finder, chef instructions, culinary, food search"
 };
 
+import Providers from "./providers";
+
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`${inter.variable} ${playfair.variable}`} suppressHydrationWarning>
@@ -29,10 +31,11 @@ export default function RootLayout({ children }) {
           integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" 
           crossOrigin="anonymous" 
           referrerPolicy="no-referrer" 
+          precedence="default"
         />
       </head>
       <body>
-        {children}
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
