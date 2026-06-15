@@ -1,38 +1,16 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
+import { readReservations, writeReservations } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
-// Define path to our server-side JSON database for reservations
-const DB_PATH = path.join(process.cwd(), 'reservations_db.json');
+const VALID_AMBIANCES = ["Main Dining Room", "Chef Table Experience", "Luxe Wine Cellar"];
 
 /**
- * Helper utility to read saved reservation items from the JSON database
+ * Utility to sanitize text and avoid basic HTML/script injection
  */
-function readDatabase() {
-    try {
-        if (!fs.existsSync(DB_PATH)) {
-            fs.writeFileSync(DB_PATH, JSON.stringify([]));
-            return [];
-        }
-        const fileContent = fs.readFileSync(DB_PATH, 'utf8');
-        return fileContent ? JSON.parse(fileContent) : [];
-    } catch (error) {
-        console.error("Database read error:", error);
-        return [];
-    }
-}
-
-/**
- * Helper utility to save reservation items to the JSON database
- */
-function writeDatabase(data) {
-    try {
-        fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2));
-    } catch (error) {
-        console.error("Database write error:", error);
-    }
+function sanitizeText(str) {
+    if (typeof str !== 'string') return '';
+    return str.replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 /**
@@ -41,9 +19,16 @@ function writeDatabase(data) {
 export async function POST(request) {
     try {
         const body = await request.json();
+        if (!body || typeof body !== 'object') {
+            return NextResponse.json(
+                { message: "Invalid request body" }, 
+                { status: 400 }
+            );
+        }
+
         const { ambianceTab, reserveDate, reservePartySize, reserveTime, reserveName, reserveEmail, selectedTable } = body;
         
-        // Validation
+        // Presence validation
         if (!reserveName || !reserveEmail || !reserveTime || !reserveDate) {
             return NextResponse.json(
                 { message: "Missing required reservation parameters" }, 
@@ -51,33 +36,66 @@ export async function POST(request) {
             );
         }
 
-        const reservations = readDatabase();
+        // Email format validation
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (typeof reserveEmail !== 'string' || !emailRegex.test(reserveEmail.trim())) {
+            return NextResponse.json(
+                { message: "Invalid email address format" }, 
+                { status: 400 }
+            );
+        }
+
+        // Party size validation (1 to 20 guests)
+        const partySize = Number(reservePartySize);
+        if (isNaN(partySize) || partySize < 1 || partySize > 20) {
+            return NextResponse.json(
+                { message: "Party size must be a number between 1 and 20" }, 
+                { status: 400 }
+            );
+        }
+
+        // Room/Ambiance validation
+        const ambiance = sanitizeText(ambianceTab);
+        if (ambiance && !VALID_AMBIANCES.includes(ambiance)) {
+            return NextResponse.json(
+                { message: "Invalid ambiance sanctuary selection" }, 
+                { status: 400 }
+            );
+        }
+
+        const nameSanitized = sanitizeText(reserveName).slice(0, 100);
+        const emailSanitized = reserveEmail.trim().toLowerCase().slice(0, 100);
+        const timeSanitized = sanitizeText(reserveTime).slice(0, 50);
+        const dateSanitized = sanitizeText(reserveDate).slice(0, 50);
+        const tableSanitized = selectedTable ? sanitizeText(selectedTable).slice(0, 100) : "Assigned on Arrival";
+
+        const reservations = await readReservations();
         const newReservation = {
             id: Date.now().toString(),
-            ambianceTab,
-            reserveDate,
-            reservePartySize,
-            reserveTime,
-            reserveName,
-            reserveEmail,
-            selectedTable: selectedTable || "Assigned on Arrival",
+            ambianceTab: ambiance || "Main Dining Room",
+            reserveDate: dateSanitized,
+            reservePartySize: partySize,
+            reserveTime: timeSanitized,
+            reserveName: nameSanitized,
+            reserveEmail: emailSanitized,
+            selectedTable: tableSanitized,
             created_at: new Date().toISOString()
         };
 
         reservations.push(newReservation);
-        writeDatabase(reservations);
+        await writeReservations(reservations);
 
         // LOG TO THE SERVER CONSOLE SO IT SHOWS UP DELIGHTFULLY IN TERMINAL!
         console.log("=========================================");
         console.log("🌟 NEW RESERVATION SECURED AT EPICUREAN 🌟");
         console.log("=========================================");
-        console.log(`👤 Name:       ${reserveName}`);
-        console.log(`📧 Email:      ${reserveEmail}`);
-        console.log(`👥 Guests:     ${reservePartySize}`);
-        console.log(`📍 Sanctuary:  ${ambianceTab}`);
-        console.log(`📅 Date:       ${reserveDate}`);
-        console.log(`⏰ Time:       ${reserveTime}`);
-        console.log(`🪑 Table:      ${selectedTable || "Assigned on Arrival"}`);
+        console.log(`👤 Name:       ${nameSanitized}`);
+        console.log(`📧 Email:      ${emailSanitized}`);
+        console.log(`👥 Guests:     ${partySize}`);
+        console.log(`📍 Sanctuary:  ${ambiance || "Main Dining Room"}`);
+        console.log(`📅 Date:       ${dateSanitized}`);
+        console.log(`⏰ Time:       ${timeSanitized}`);
+        console.log(`🪑 Table:      ${tableSanitized}`);
         console.log("=========================================");
 
         return NextResponse.json(newReservation, { status: 201 });
@@ -94,8 +112,15 @@ export async function POST(request) {
  * GET /api/reservation - Retrieve active reservations
  */
 export async function GET() {
-    const reservations = readDatabase();
-    return NextResponse.json(reservations);
+    try {
+        const reservations = await readReservations();
+        return NextResponse.json(reservations);
+    } catch (error) {
+        return NextResponse.json(
+            { message: "Failed to retrieve reservations", error: error.message }, 
+            { status: 500 }
+        );
+    }
 }
 
 /**
@@ -106,14 +131,14 @@ export async function DELETE(request) {
         const { searchParams } = new URL(request.url);
         const id = searchParams.get("id");
         
-        if (!id) {
+        if (!id || !/^\d+$/.test(id)) {
             return NextResponse.json(
-                { message: "Missing required reservation ID" }, 
+                { message: "Missing or invalid reservation ID" }, 
                 { status: 400 }
             );
         }
 
-        const reservations = readDatabase();
+        const reservations = await readReservations();
         const initialLength = reservations.length;
         const updatedReservations = reservations.filter(res => res.id !== id);
 
@@ -124,7 +149,7 @@ export async function DELETE(request) {
             );
         }
 
-        writeDatabase(updatedReservations);
+        await writeReservations(updatedReservations);
 
         console.log("=========================================");
         console.log(`❌ RESERVATION #${id.slice(-6)} DELETED ❌`);
